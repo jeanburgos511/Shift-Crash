@@ -222,8 +222,8 @@ function step(dt) {
     const u = m2 > 1e-6 ? clamp(((pk.x - h.px) * mx + (pk.y - h.py) * my) / m2, 0, 1) : 1;
     const sweptD = Math.hypot(pk.x - (h.px + mx * u), pk.y - (h.py + my * u));
     const travel = Math.hypot(mx, my);
-    const magnet = magR() + Math.min(48, travel * .22);
-    const pickupRadius = 52 + Math.min(18, travel * .12);
+    const magnet = magR() + 76 + Math.min(64, travel * .3);
+    const pickupRadius = 58 + Math.min(30, travel * .16);
 
     // El barrido se evalúa antes de mover el crédito con el imán.
     // Así una cabeza rápida no puede atravesarlo entre dos subpasos.
@@ -235,7 +235,7 @@ function step(dt) {
     }
 
     if (d < magnet) {
-      const k = Math.min(.72, dt * (10 + save.up.g * 3) + travel / 700);
+      const k = Math.min(.82, dt * (12 + save.up.g * 3) + travel / 560);
       pk.x += dx * k;
       pk.y += dy * k;
     }
@@ -288,9 +288,10 @@ function couple() {
     w.vx -= forward * 180;
     w.vy += 90;
 
-    // Impulso de la cabeza, más moderado y limitado para evitar exploits.
-    h.vx = clamp(h.vx + forward * 90, -maxV() * 1.3, maxV() * 1.3);
-    h.vy = Math.max(-300, h.vy - 65);
+    // Impulso fuerte de avance y salto: el vagón liberado transfiere
+    // energía a la cabeza para cruzar huecos y alcanzar créditos elevados.
+    h.vx = clamp(h.vx + forward * 260, -maxV() * 1.45, maxV() * 1.45);
+    h.vy = Math.min(h.vy - 230, -230);
     uncoupleCooldown = .55;
     Sfx.play('uncouple'); sparks(w.x, w.y, 8); sparks(h.x, h.y, 4);
   }
