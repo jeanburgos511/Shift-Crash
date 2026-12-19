@@ -251,11 +251,10 @@ function step(dt) {
     }
   }
   for (const z of lv.zones) {
-    if (!z.paid && h.x > z.x2) {
-      z.paid = true;
-      const n = 25 + 15 * nc; gain(n, h.x, h.y); Sfx.play('zone'); sparks(h.x, h.y, 10);
-      texts.push({ x: h.x, y: h.y - 52, t: 1.2, s: 'Carga entregada', c: '#3ad1b0' });
-      // Cada estación recibe un vagón de carga y anima el paquete hasta el andén.
+    // La entrega empieza al entrar en la estación: así el paquete recorre
+    // una distancia visible desde el vagón hasta el andén.
+    if (!z.dropped && h.x > z.x1) {
+      z.dropped = true;
       const attached = chain();
       if (attached.length > 1) {
         const wagon = attached[attached.length - 1];
@@ -264,6 +263,11 @@ function step(dt) {
         wagon.vy = Math.min(wagon.vy, -55);
         deliveries.push({ fromX: wagon.x, fromY: wagon.y - 12, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: .82 });
       }
+    }
+    if (!z.paid && h.x > z.x2) {
+      z.paid = true;
+      const n = 25 + 15 * nc; gain(n, h.x, h.y); Sfx.play('zone'); sparks(h.x, h.y, 10);
+      texts.push({ x: h.x, y: h.y - 52, t: 1.2, s: 'Carga entregada', c: '#3ad1b0' });
     }
   }
   safeT -= dt;
