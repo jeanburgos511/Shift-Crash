@@ -20,7 +20,7 @@ export function buildLevel(def, idx) {
       // El primer crédito quedaba detrás del tren al iniciar (cabeza en x=140).
       // Se omite solo ese pickup inicial en todos los niveles.
       if (pickupX < 140) continue;
-      pick.push({ x: pickupX, y: y + dy * (px / len) - 96, got: false });
+      pick.push({ x: pickupX, y: y + dy * (px / len) - 28, got: false });
     }
     x += len; y += dy; maxY = Math.max(maxY, y);
   };
@@ -29,7 +29,7 @@ export function buildLevel(def, idx) {
     if (k === 'f') seg(len, 0);
     else if (k === 'r') seg(len, dy);
     else if (k === 'g') {
-      for (let i = 1; i <= 3; i++) pick.push({ x: x + len * i / 4, y: y - 118 - 28 * Math.sin(Math.PI * i / 4), got: false });
+      for (let i = 1; i <= 3; i++) pick.push({ x: x + len * i / 4, y: y - 38 - 12 * Math.sin(Math.PI * i / 4), got: false });
       x += len;
     }
     else if (k === 's') { seg(len, 0); spikes.push({ x: x0 + len / 2 - 42, w: 84, y, ph: spikes.length * 0.9, per: 2.8 - 0.2 * idx, h: 0, warn: false }); }
