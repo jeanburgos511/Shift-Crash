@@ -65,22 +65,14 @@ addEventListener('resize', resize);
 
 // ---------- Mundo ----------
 function groundAt(x) {
-  const a = lv.segs;
-  let nearest = null, gap = Infinity;
-  for (let i = 0; i < a.length; i++) {
-    const s = a[i];
-    if (x >= s.x1 && x <= s.x2) {
-      const k = (x - s.x1) / Math.max(1e-6, s.x2 - s.x1);
-      return { y: s.y1 + (s.y2 - s.y1) * k, nx: s.nx, ny: s.ny };
-    }
-    const edgeX = x < s.x1 ? s.x1 : s.x2;
-    const dx = Math.abs(x - edgeX);
-    if (dx < gap && dx <= 34) {
-      gap = dx;
-      nearest = { y: x < s.x1 ? s.y1 : s.y2, nx: s.nx, ny: s.ny };
-    }
+  // Solo existe suelo dentro de la proyección horizontal real de un segmento.
+  // No extender los extremos: hacerlo rellenaba artificialmente los huecos.
+  for (const s of lv.segs) {
+    if (x < s.x1 || x > s.x2) continue;
+    const k = (x - s.x1) / Math.max(1e-6, s.x2 - s.x1);
+    return { y: s.y1 + (s.y2 - s.y1) * k, nx: s.nx, ny: s.ny };
   }
-  return nearest;
+  return null;
 }
 const chain = () => { const c = [tr[0]]; for (let i = 1; i < tr.length; i++) if (tr[i].att && tr[i].alive) c.push(tr[i]); return c; };
 
@@ -222,11 +214,11 @@ function step(dt) {
     const u = m2 > 1e-6 ? clamp(((pk.x - h.px) * mx + (pk.y - h.py) * my) / m2, 0, 1) : 1;
     const sweptD = Math.hypot(pk.x - (h.px + mx * u), pk.y - (h.py + my * u));
     const travel = Math.hypot(mx, my);
-    const magnet = magR() + 76 + Math.min(64, travel * .3);
-    const pickupRadius = 58 + Math.min(30, travel * .16);
+    const magnet = magR() + 30 + Math.min(28, travel * .12);
+    // La imantación no equivale a recoger: exige proximidad vertical y física.
+    const inMagnetLane = Math.abs(dy) < 58 + save.up.g * 10;
+    const pickupRadius = 22;
 
-    // El barrido se evalúa antes de mover el crédito con el imán.
-    // Así una cabeza rápida no puede atravesarlo entre dos subpasos.
     if (sweptD < pickupRadius || d < pickupRadius) {
       pk.got = true;
       gain(3, pk.x, pk.y);
@@ -234,8 +226,8 @@ function step(dt) {
       continue;
     }
 
-    if (d < magnet) {
-      const k = Math.min(.82, dt * (12 + save.up.g * 3) + travel / 560);
+    if (d < magnet && inMagnetLane) {
+      const k = Math.min(.34, dt * (5 + save.up.g * 1.5) + travel / 1800);
       pk.x += dx * k;
       pk.y += dy * k;
     }
@@ -344,6 +336,18 @@ function goPlay() {
 }
 function startRun(i) { lvIdx = i; run.rescue = false; failStreak = 0; goPlay(); }
 
+function resetProgress() {
+  if (busy || adActive) return;
+  if (!confirm('¿Reiniciar todo el progreso? Se borrarán los créditos, niveles desbloqueados y mejoras.')) return;
+  save.credits = 0;
+  save.unlocked = 1;
+  save.up.m = 0; save.up.b = 0; save.up.g = 0;
+  persist();
+  lvIdx = 0; failStreak = 0; run.rescue = false;
+  showMenu();
+}
+
+
 // Reinicio instantáneo: nunca pasa por un anuncio recompensado.
 function restart() {
   if (busy || adActive) return;
@@ -423,6 +427,7 @@ function showMenu() {
     <button class="primary" data-a="sector" data-i="${cur}">Jugar sector ${cur + 1}</button>
     <div class="chips">${chips}</div>
     <button data-a="shop">Tienda: ${save.credits} créditos</button>
+    <button class="danger" data-a="resetProgress">Reiniciar todos los niveles y créditos</button>
     <p class="keys">A/D o flechas: mover. Espacio: acoplar o soltar el último vagón. R: reiniciar. P: pausa. M: sonido.</p>`);
 }
 
@@ -462,6 +467,7 @@ function back() { ({ menu: showMenu, fail: () => showFail(), clear: showClear })
 
 const ACT = {
   sector: b => startRun(+b.dataset.i),
+  resetProgress,
   shop: () => showShop(panel),
   back, buy: b => buy(b.dataset.id), retry, rescue, double: doubleCredits,
   next: () => leaveClear(() => startRun(lvIdx + 1)),
