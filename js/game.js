@@ -198,11 +198,17 @@ function step(dt) {
       if (w.broken) continue;
       const top = w.y - w.h;
       if (p.x + p.r > w.x && p.x - p.r < w.x + w.w && p.y + p.r > top && p.y - p.r < w.y) {
-        if (p.h) {
-          // Cualquier contacto, incluso mínimo, con un obstáculo naranja
-          // elimina visualmente la locomotora y termina el intento.
+        if (p.h && Math.abs(p.vx) > 340) {
+          // Recupera la mecánica original: a suficiente velocidad la
+          // locomotora rompe el muro naranja y conserva parte del impulso.
+          w.broken = true; p.vx *= .8; shake = 11; Sfx.play('smash');
+          spawn(w.x + w.w / 2, w.y - w.h / 2, 22, '#c4622d', 330, .8, 900, 4);
+          sparks(w.x, w.y - 40, 10);
+          if (state === 'play') gain(10, w.x, w.y - w.h);
+        } else if (p.h) {
+          // Si la locomotora llega demasiado lento, el impacto termina el intento.
           sparks(p.x, p.y, 16);
-          crash('La locomotora amarilla tocó un obstáculo naranja.');
+          crash('La locomotora amarilla no tuvo velocidad suficiente para romper el muro naranja.');
         } else {
           const left = p.x < w.x + w.w / 2;
           p.x = left ? w.x - p.r : w.x + w.w + p.r;
