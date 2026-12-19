@@ -543,7 +543,12 @@ addEventListener('keydown', e => {
     if (k === 'Escape' && !e.repeat) {
       if (panel === 'shop') back();
       else if (panel === 'pause') togglePause();
-      else if (panel !== 'menu') showMenu();
+      else if (panel !== 'menu') {
+        // Usa la acción visible para conservar los flujos de anuncios al salir del panel de victoria.
+        const menuButton = ui.querySelector('[data-a="menu"]');
+        if (menuButton) menuButton.click();
+        else showMenu();
+      }
       return;
     }
     if (k === 'KeyM' && !e.repeat) toggleMute();
