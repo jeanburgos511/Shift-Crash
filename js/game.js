@@ -174,6 +174,12 @@ function step(dt) {
       }
       p.ang = smoothAngle(p.ang || 0, Math.atan2(g.nx, -g.ny), dt, 12);
     }
+    // Sin apoyo real, el vehículo pierde gradualmente el impulso horizontal.
+    // La gravedad sigue actuando incluso si todavía hay una plataforma más adelante.
+    if (!p.gnd) {
+      p.vx *= Math.exp(-1.35 * dt);
+      if (p.h) p.vy += 180 * dt;
+    }
     const airAngle = p.h
       ? Math.atan2(-p.vy, Math.max(80, Math.abs(p.vx))) * Math.sign(p.vx || 1)
       : Math.atan2(p.vy, Math.max(80, Math.abs(p.vx))) * Math.sign(p.vx || 1);
@@ -217,7 +223,7 @@ function step(dt) {
     const magnet = magR() + 30 + Math.min(28, travel * .12);
     // La imantación no equivale a recoger: exige proximidad vertical y física.
     const inMagnetLane = Math.abs(dy) < 54;
-    const pickupRadius = 22;
+    const pickupRadius = 26;
 
     if (sweptD < pickupRadius || d < pickupRadius) {
       pk.got = true;
@@ -444,8 +450,9 @@ function showClear() {
   panel_('clear', `<h2>Sector completado</h2>
     <p>Créditos del sector: <b>${earned}</b>${clearInfo.doubled ? ' (duplicados)' : ''}. Total: ${save.credits}.</p>
     ${clearInfo.doubled ? '' : `<button class="alt" data-a="double">Duplicar créditos: +${clearInfo.base} (anuncio)</button>`}
-    ${last ? '<p>Has completado todos los sectores.</p><button class="primary" data-a="menu">Menú</button>' : '<button class="primary" data-a="next">Siguiente sector</button>'}
-    <button data-a="shop">Tienda</button>${last ? '' : '<button data-a="menu">Menú</button>'}`);
+    ${last ? '<p>Has completado todos los sectores.</p>' : '<button class="primary" data-a="next">Siguiente sector</button>'}
+    <button data-a="repeatLevel">Repetir este sector</button>
+    <button data-a="shop">Tienda</button><button data-a="menu">Menú</button>`);
 }
 
 function showShop(from) {
@@ -471,6 +478,7 @@ const ACT = {
   shop: () => showShop(panel),
   back, buy: b => buy(b.dataset.id), retry, rescue, double: doubleCredits,
   next: () => leaveClear(() => startRun(lvIdx + 1)),
+  repeatLevel: () => startRun(lvIdx),
   menu: () => (state === 'clear' ? leaveClear(showMenu) : showMenu()),
   resume: togglePause,
   restart: () => { paused = false; goPlay(); },
@@ -595,8 +603,9 @@ function render() {
   }
   for (const p of lv.pick) {
     if (p.got || p.x < x0 || p.x > x1) continue;
-    const s = 7 + Math.sin(t * 6 + p.x) * 1.5;
-    cx.save(); cx.translate(p.x, p.y); cx.rotate(.785); cx.fillStyle = '#3ad1b0'; cx.fillRect(-s, -s, s * 2, s * 2);
+    const s = 5.5 + Math.sin(t * 6 + p.x) * .8;
+    const bob = Math.sin(t * 3.5 + p.x * .04) * 2;
+    cx.save(); cx.translate(p.x, p.y + bob); cx.rotate(.785); cx.fillStyle = '#3ad1b0'; cx.fillRect(-s, -s, s * 2, s * 2);
     cx.strokeStyle = '#e8efe9'; cx.lineWidth = 2; cx.strokeRect(-s, -s, s * 2, s * 2); cx.restore();
   }
 
