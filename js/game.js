@@ -115,13 +115,15 @@ function dir() { return ((keys.r || tch.r) ? 1 : 0) - ((keys.l || tch.l) ? 1 : 0
 function link(a, b, dt) {
   const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-4, nx = dx / d, ny = dy / d;
   const invMass = a.im + b.im;
+  // Corrige solo la velocidad relativa; la distancia se resuelve con posición.
+  // Evita acumular grandes impulsos verticales al iterar varias veces por frame.
   const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-  const lam = clamp(-(rel + .18 * (d - L) / dt) / invMass, -900, 900);
+  const lam = clamp(-rel / invMass, -220, 220);
   a.vx -= lam * a.im * nx; a.vy -= lam * a.im * ny;
   b.vx += lam * b.im * nx; b.vy += lam * b.im * ny;
   const error = d - L;
   if (Math.abs(error) > .05) {
-    const correction = clamp(error * .22, -5, 5) / invMass;
+    const correction = clamp(error * .18, -2.5, 2.5) / invMass;
     a.x += nx * correction * a.im; a.y += ny * correction * a.im;
     b.x -= nx * correction * b.im; b.y -= ny * correction * b.im;
   }
@@ -147,7 +149,8 @@ function step(dt) {
     if (reversing) a *= brakeK();
     if (!h.gnd) a *= airK();
     if (inp * h.vx < mv) h.vx += inp * a * dt;
-    if (h.gnd && reversing) h.vy = clamp(h.vy, -220, 260);
+    // No recortar vy directamente: en una pendiente eso introduce un salto
+    // artificial en el eje vertical. El frenado actúa únicamente en vx.
   }
   if (Math.abs(h.vx) > mv * 1.3) h.vx = Math.sign(h.vx) * mv * 1.3;
   for (const p of tr) {
@@ -218,13 +221,23 @@ function step(dt) {
     const mx = h.x - h.px, my = h.y - h.py, m2 = mx * mx + my * my;
     const u = m2 > 1e-6 ? clamp(((pk.x - h.px) * mx + (pk.y - h.py) * my) / m2, 0, 1) : 1;
     const sweptD = Math.hypot(pk.x - (h.px + mx * u), pk.y - (h.py + my * u));
-    const magnet = magR() + Math.min(34, Math.hypot(mx, my) * .16);
-    if (d < magnet) {
-      const k = Math.min(.92, dt * (8 + save.up.g * 2) + Math.hypot(mx, my) / 900);
-      pk.x += dx * k; pk.y += dy * k;
+    const travel = Math.hypot(mx, my);
+    const magnet = magR() + Math.min(48, travel * .22);
+    const pickupRadius = 34 + Math.min(20, travel * .12);
+
+    // El barrido se evalúa antes de mover el crédito con el imán.
+    // Así una cabeza rápida no puede atravesarlo entre dos subpasos.
+    if (sweptD < pickupRadius || d < pickupRadius) {
+      pk.got = true;
+      gain(3, pk.x, pk.y);
+      Sfx.play('pickup');
+      continue;
     }
-    if (d < 27 + Math.min(24, Math.hypot(mx, my) * .35) || sweptD < 24) {
-      pk.got = true; gain(3, pk.x, pk.y); Sfx.play('pickup');
+
+    if (d < magnet) {
+      const k = Math.min(.72, dt * (10 + save.up.g * 3) + travel / 700);
+      pk.x += dx * k;
+      pk.y += dy * k;
     }
   }
   for (const z of lv.zones) {
@@ -255,6 +268,8 @@ function updFx(dt) {
 function couple() {
   if (state !== 'play' || paused || adActive || busy) return;
   if (waiting) return startPlay();
+  // El cooldown bloquea tanto desacoplar como volver a acoplar por rebote.
+  if (uncoupleCooldown > 0) return;
   const ch = chain(), tail = ch[ch.length - 1];
   let best = null, bd = 130;
   for (const w of tr) {
@@ -265,11 +280,18 @@ function couple() {
   if (best) { best.att = true; Sfx.play('couple'); sparks(best.x, best.y, 8); }
   else if (ch.length > 1 && uncoupleCooldown <= 0) {
     const w = ch[ch.length - 1], h = tr[0];
-    w.att = false; w.vx -= 140; w.vy -= 160;
     const forward = Math.sign(h.vx) || dir() || 1;
-    h.vx = clamp(h.vx + forward * 115, -maxV() * 1.3, maxV() * 1.3);
-    h.vy = Math.max(-360, h.vy - 82);
-    uncoupleCooldown = .38;
+
+    w.att = false;
+    // Reacción opuesta: conserva el movimiento del tren y separa el vagón
+    // hacia atrás, independientemente del sentido de marcha.
+    w.vx -= forward * 180;
+    w.vy += 90;
+
+    // Impulso de la cabeza, más moderado y limitado para evitar exploits.
+    h.vx = clamp(h.vx + forward * 90, -maxV() * 1.3, maxV() * 1.3);
+    h.vy = Math.max(-300, h.vy - 65);
+    uncoupleCooldown = .55;
     Sfx.play('uncouple'); sparks(w.x, w.y, 8); sparks(h.x, h.y, 4);
   }
 }
