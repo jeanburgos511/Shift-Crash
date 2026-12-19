@@ -223,7 +223,7 @@ function step(dt) {
     const sweptD = Math.hypot(pk.x - (h.px + mx * u), pk.y - (h.py + my * u));
     const travel = Math.hypot(mx, my);
     const magnet = magR() + Math.min(48, travel * .22);
-    const pickupRadius = 34 + Math.min(20, travel * .12);
+    const pickupRadius = 52 + Math.min(18, travel * .12);
 
     // El barrido se evalúa antes de mover el crédito con el imán.
     // Así una cabeza rápida no puede atravesarlo entre dos subpasos.
