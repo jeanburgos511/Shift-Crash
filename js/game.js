@@ -160,6 +160,11 @@ function step(dt) {
   for (const p of tr) {
     if (p.alive === false) continue;
     p.x += p.vx * dt; p.y += p.vy * dt; p.gnd = false;
+    // Si la cabeza entra en un hueco mientras desciende, toda la formación cae
+    // unida: los vagones no se destruyen por separado ni recuperan apoyo.
+    if (p.h && state === 'play' && !groundAt(p.x) && p.vy > 0) {
+      for (const unit of tr) if (unit.alive !== false) unit.forcedFall = true;
+    }
     const g = p.forcedFall ? null : groundAt(p.x);
     if (g) {
       const pen = p.y + p.r - g.y;
@@ -221,6 +226,18 @@ function step(dt) {
       } else if (!p.forcedFall) destroyWagon(p);
     }
   }
+  // Orden físico invariable: la locomotora amarilla nunca puede quedar detrás
+  // de un vagón acoplado, incluso tras impactos, saltos o cambios de velocidad.
+  const orderedTrain = chain();
+  for (let i = 1; i < orderedTrain.length; i++) {
+    const front = orderedTrain[i - 1], rear = orderedTrain[i];
+    if (front.x < rear.x + 24) {
+      const correction = (rear.x + 24 - front.x) * .5;
+      front.x += correction; rear.x -= correction;
+      const sharedVx = (front.vx + rear.vx) * .5;
+      front.vx = sharedVx; rear.vx = sharedVx;
+    }
+  }
   if (h.gnd && Math.abs(h.vx) > 150 && Math.random() < dt * 40) dust(h.x - Math.sign(h.vx) * 14, h.y + 14, 1);
   if (state !== 'play') return;
 
@@ -256,13 +273,17 @@ function step(dt) {
     if (!z.dropped && h.x > z.x1) {
       z.dropped = true;
       const attached = chain();
+      let fromX = h.x - 34, fromY = h.y - 12;
       if (attached.length > 1) {
         const wagon = attached[attached.length - 1];
+        fromX = wagon.x; fromY = wagon.y - 12;
         wagon.att = false;
         wagon.vx = h.vx * .45;
         wagon.vy = Math.min(wagon.vy, -55);
-        deliveries.push({ fromX: wagon.x, fromY: wagon.y - 12, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: .82 });
       }
+      // La entrega visual ocurre siempre al cruzar la estación, aunque el jugador
+      // ya haya desacoplado todos los vagones: nunca desaparece el paquetito.
+      deliveries.push({ fromX, fromY, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: 1.35 });
     }
     if (!z.paid && h.x > z.x2) {
       z.paid = true;
@@ -349,13 +370,18 @@ function win() {
 }
 
 function doRescue() {
+  // Recupera en terreno firme y deja toda la formación antes del obstáculo/hueco,
+  // no encima del borde ni dentro del vacío que provocó el siniestro.
   const s = safe.length ? safe[Math.max(0, safe.length - 5)] : { x: 140, y: 0 };
+  const rescueX = Math.max(140, s.x - 90);
   tr.forEach((p, i) => {
-    p.dead = false; p.vx = p.vy = 0; p.x = s.x - i * L;
+    p.dead = false; p.vx = p.vy = 0; p.forcedFall = false;
+    p.x = rescueX - i * L;
     if (!p.h) { p.alive = true; p.att = true; }
-    const g = groundAt(p.x) || groundAt(s.x) || groundAt(140);
+    const g = groundAt(p.x) || groundAt(rescueX) || groundAt(140);
     p.y = g.y - p.r - 2;
   });
+  safe = safe.filter(point => point.x <= rescueX);
   inv = 1.5; state = 'play'; waiting = true; Sfx.play('rescue');
   hint.textContent = isTouch ? 'Toca ▶ para continuar' : 'Pulsa D o → para continuar';
   hud.hidden = false; touchUI.hidden = !isTouch;
@@ -400,12 +426,12 @@ async function retry() {
 }
 
 async function rescue() {
-  if (busy || run.rescue) return;
+  if (busy) return;
   busy = true; hideUI();
   let ok = false;
   try { ok = await P.rewardedBreak(); } catch (e) {}
   busy = false;
-  if (ok) { run.rescue = true; failStreak = Math.max(0, failStreak - 1); doRescue(); }
+  if (ok) { failStreak = Math.max(0, failStreak - 1); doRescue(); }
   else showFail('El anuncio no estaba disponible. Puedes reintentar sin coste.');
 }
 
@@ -474,7 +500,7 @@ function showFail(msg) {
   state = 'fail'; if (msg) lastWhy = msg;
   panel_('fail', `<h2>Siniestro</h2><p>${lastWhy}</p>
     <button class="primary" data-a="retry">Reintentar</button>
-    ${run.rescue ? '' : '<button class="alt" data-a="rescue">Rescate: seguir desde aquí (anuncio)</button>'}
+    <button class="alt" data-a="rescue">Rescate: seguir desde aquí (anuncio)</button>
     <button data-a="shop">Tienda: ${save.credits} créditos</button><button data-a="menu">Menú</button>`);
 }
 
