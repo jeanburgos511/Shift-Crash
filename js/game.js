@@ -152,7 +152,7 @@ function step(dt) {
     // No recortar vy directamente: en una pendiente eso introduce un salto
     // artificial en el eje vertical. El frenado actúa únicamente en vx.
   }
-  if (Math.abs(h.vx) > mv * 1.3) h.vx = Math.sign(h.vx) * mv * 1.3;
+  if (Math.abs(h.vx) > mv * 1.55) h.vx = Math.sign(h.vx) * mv * 1.55;
   for (const p of tr) {
     if (p.alive === false || !p.gnd) continue;
     p.vx *= 1 - (p.h ? (inp ? 0 : .9) : .25) * dt;
