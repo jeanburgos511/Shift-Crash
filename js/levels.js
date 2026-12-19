@@ -37,5 +37,8 @@ export function buildLevel(def, idx) {
     else if (k === 'w') { seg(len, 0); walls.push({ x: x0 + len / 2, w: 28, h: 84, y, broken: false }); }
     else if (k === 'e') { seg(len, 0); finishX = x0 + len * 0.6; }
   }
-  return { segs, spikes, zones, walls, pick, finishX, endX: x, killY: maxY + 320, name: def.name };
+  // Evita generar créditos después de la meta o tan cerca de ella que el
+  // jugador no tenga tiempo/espacio para recogerlos antes de completar el nivel.
+  const finalPickups = pick.filter(p => p.x < finishX - 48);
+  return { segs, spikes, zones, walls, pick: finalPickups, finishX, endX: x, killY: maxY + 320, name: def.name };
 }
