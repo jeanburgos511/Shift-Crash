@@ -603,8 +603,9 @@ function render() {
   }
   for (const p of lv.pick) {
     if (p.got || p.x < x0 || p.x > x1) continue;
-    const s = 7 + Math.sin(t * 6 + p.x) * 1.5;
-    cx.save(); cx.translate(p.x, p.y); cx.rotate(.785); cx.fillStyle = '#3ad1b0'; cx.fillRect(-s, -s, s * 2, s * 2);
+    const s = 5.5 + Math.sin(t * 6 + p.x) * .8;
+    const bob = Math.sin(t * 3.5 + p.x * .04) * 2;
+    cx.save(); cx.translate(p.x, p.y + bob); cx.rotate(.785); cx.fillStyle = '#3ad1b0'; cx.fillRect(-s, -s, s * 2, s * 2);
     cx.strokeStyle = '#e8efe9'; cx.lineWidth = 2; cx.strokeRect(-s, -s, s * 2, s * 2); cx.restore();
   }
 
