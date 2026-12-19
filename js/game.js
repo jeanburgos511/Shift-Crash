@@ -37,6 +37,14 @@ let S = 1, VW = 960, VH = 540, skyG = null;
 let lv, tr, cam = { x: 0, y: 0 }, t = 0, inv = 0, shake = 0, safe = [], safeT = 0;
 let state = 'menu', panel = 'none', paused = false, adActive = false, waiting = true, busy = false;
 let lvIdx = 0, failStreak = 0, earned = 0, lastWhy = '', shopFrom = 'menu';
+let uncoupleCooldown = 0;
+const ANGLE_LIMIT = 0.62;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const angleDelta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const smoothAngle = (current, target, dt, rate = 10) => {
+  target = clamp(target, -ANGLE_LIMIT, ANGLE_LIMIT);
+  return clamp(current + angleDelta(current, target) * Math.min(1, dt * rate), -ANGLE_LIMIT, ANGLE_LIMIT);
+};
 const run = { rescue: false };
 let clearInfo = { base: 0, doubled: false };
 const parts = [], texts = [];
@@ -58,21 +66,31 @@ addEventListener('resize', resize);
 // ---------- Mundo ----------
 function groundAt(x) {
   const a = lv.segs;
+  let nearest = null, gap = Infinity;
   for (let i = 0; i < a.length; i++) {
     const s = a[i];
-    if (x >= s.x1 && x <= s.x2) { const k = (x - s.x1) / (s.x2 - s.x1); return { y: s.y1 + (s.y2 - s.y1) * k, nx: s.nx, ny: s.ny }; }
+    if (x >= s.x1 && x <= s.x2) {
+      const k = (x - s.x1) / Math.max(1e-6, s.x2 - s.x1);
+      return { y: s.y1 + (s.y2 - s.y1) * k, nx: s.nx, ny: s.ny };
+    }
+    const edgeX = x < s.x1 ? s.x1 : s.x2;
+    const dx = Math.abs(x - edgeX);
+    if (dx < gap && dx <= 34) {
+      gap = dx;
+      nearest = { y: x < s.x1 ? s.y1 : s.y2, nx: s.nx, ny: s.ny };
+    }
   }
-  return null;
+  return nearest;
 }
 const chain = () => { const c = [tr[0]]; for (let i = 1; i < tr.length; i++) if (tr[i].att && tr[i].alive) c.push(tr[i]); return c; };
 
 function loadAttempt() {
   lv = buildLevel(LEVELS[lvIdx], lvIdx);
-  t = 0; inv = 0; earned = 0; safe = []; safeT = 0; shake = 0;
+  t = 0; inv = 0; earned = 0; safe = []; safeT = 0; shake = 0; uncoupleCooldown = 0;
   parts.length = 0; texts.length = 0;
-  tr = [{ h: 1, r: 16, im: .5, vx: 0, vy: 0 }];
-  for (let i = 0; i < 3; i++) tr.push({ h: 0, r: 13, im: 1, att: true, alive: true, vx: 0, vy: 0, a: 0 });
-  tr.forEach((p, i) => { p.x = 140 - i * L; const g = groundAt(p.x); p.y = g.y - p.r; p.ang = 0; });
+  tr = [{ h: 1, r: 16, im: .5, vx: 0, vy: 0, ang: 0, visAng: 0 }];
+  for (let i = 0; i < 3; i++) tr.push({ h: 0, r: 13, im: 1, att: true, alive: true, vx: 0, vy: 0, a: 0, ang: 0, visAng: 0 });
+  tr.forEach((p, i) => { p.x = 140 - i * L; const g = groundAt(p.x); p.y = (g ? g.y : 0) - p.r; p.ang = 0; p.visAng = 0; p.px = p.x; p.py = p.y; });
   cam.x = tr[0].x - VW * .33; cam.y = tr[0].y - VH * .62;
   $('#hSector').textContent = `Sector ${lvIdx + 1}: ${lv.name}`;
 }
@@ -96,10 +114,17 @@ function dir() { return ((keys.r || tch.r) ? 1 : 0) - ((keys.l || tch.l) ? 1 : 0
 
 function link(a, b, dt) {
   const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1e-4, nx = dx / d, ny = dy / d;
+  const invMass = a.im + b.im;
   const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-  const lam = -(rel + .25 * (d - L) / dt) / (a.im + b.im);
+  const lam = clamp(-(rel + .18 * (d - L) / dt) / invMass, -900, 900);
   a.vx -= lam * a.im * nx; a.vy -= lam * a.im * ny;
   b.vx += lam * b.im * nx; b.vy += lam * b.im * ny;
+  const error = d - L;
+  if (Math.abs(error) > .05) {
+    const correction = clamp(error * .22, -5, 5) / invMass;
+    a.x += nx * correction * a.im; a.y += ny * correction * a.im;
+    b.x -= nx * correction * b.im; b.y -= ny * correction * b.im;
+  }
 }
 
 function destroyWagon(p) {
@@ -111,14 +136,18 @@ function destroyWagon(p) {
 
 function step(dt) {
   t += dt; if (inv > 0) inv -= dt;
+  uncoupleCooldown = Math.max(0, uncoupleCooldown - dt);
   const h = tr[0], inp = (state === 'play' && !waiting && !h.dead) ? dir() : 0;
+  for (const p of tr) { p.px = p.x; p.py = p.y; }
   for (const p of tr) if (p.alive !== false) p.vy += G * dt;
   const mv = maxV();
   if (inp) {
     let a = accel();
-    if (Math.sign(h.vx) === -inp && Math.abs(h.vx) > 20) a *= brakeK();
+    const reversing = Math.sign(h.vx) === -inp && Math.abs(h.vx) > 20;
+    if (reversing) a *= brakeK();
     if (!h.gnd) a *= airK();
     if (inp * h.vx < mv) h.vx += inp * a * dt;
+    if (h.gnd && reversing) h.vy = clamp(h.vy, -220, 260);
   }
   if (Math.abs(h.vx) > mv * 1.3) h.vx = Math.sign(h.vx) * mv * 1.3;
   for (const p of tr) {
@@ -140,16 +169,20 @@ function step(dt) {
     if (g) {
       const pen = p.y + p.r - g.y;
       if (pen > -8) p.gnd = true;
-      if (pen > 0 && pen < 70) {
+      if (pen > 0) {
         p.y = g.y - p.r;
         const vn = p.vx * g.nx + p.vy * g.ny;
         if (vn < 0) {
           p.vx -= vn * g.nx; p.vy -= vn * g.ny;
           if (p.h && -vn > 380) { dust(p.x, p.y + p.r, 6); Sfx.play('land'); shake = Math.max(shake, 3); }
         }
-        p.ang = Math.atan2(g.nx, -g.ny);
       }
+      p.ang = smoothAngle(p.ang || 0, Math.atan2(g.nx, -g.ny), dt, 12);
     }
+    const airAngle = p.h
+      ? Math.atan2(-p.vy, Math.max(80, Math.abs(p.vx))) * Math.sign(p.vx || 1)
+      : Math.atan2(p.vy, Math.max(80, Math.abs(p.vx))) * Math.sign(p.vx || 1);
+    p.visAng = smoothAngle(p.visAng || 0, p.gnd ? p.ang : airAngle, dt, p.h ? 8 : 7);
     for (const w of lv.walls) {
       if (w.broken) continue;
       const top = w.y - w.h;
@@ -182,8 +215,17 @@ function step(dt) {
   for (const pk of lv.pick) {
     if (pk.got) continue;
     const dx = h.x - pk.x, dy = h.y - pk.y, d = Math.hypot(dx, dy);
-    if (d < magR() + 30) { const k = Math.min(1, dt * 7); pk.x += dx * k; pk.y += dy * k; }
-    if (d < 26) { pk.got = true; gain(3, pk.x, pk.y); Sfx.play('pickup'); }
+    const mx = h.x - h.px, my = h.y - h.py, m2 = mx * mx + my * my;
+    const u = m2 > 1e-6 ? clamp(((pk.x - h.px) * mx + (pk.y - h.py) * my) / m2, 0, 1) : 1;
+    const sweptD = Math.hypot(pk.x - (h.px + mx * u), pk.y - (h.py + my * u));
+    const magnet = magR() + Math.min(34, Math.hypot(mx, my) * .16);
+    if (d < magnet) {
+      const k = Math.min(.92, dt * (8 + save.up.g * 2) + Math.hypot(mx, my) / 900);
+      pk.x += dx * k; pk.y += dy * k;
+    }
+    if (d < 27 + Math.min(24, Math.hypot(mx, my) * .35) || sweptD < 24) {
+      pk.got = true; gain(3, pk.x, pk.y); Sfx.play('pickup');
+    }
   }
   for (const z of lv.zones) {
     if (!z.paid && h.x > z.x2) {
@@ -221,9 +263,14 @@ function couple() {
     if (d < bd) { bd = d; best = w; }
   }
   if (best) { best.att = true; Sfx.play('couple'); sparks(best.x, best.y, 8); }
-  else if (ch.length > 1) {
-    const w = ch[ch.length - 1]; w.att = false; w.vx -= 140; w.vy -= 160;
-    Sfx.play('uncouple'); sparks(w.x, w.y, 8);
+  else if (ch.length > 1 && uncoupleCooldown <= 0) {
+    const w = ch[ch.length - 1], h = tr[0];
+    w.att = false; w.vx -= 140; w.vy -= 160;
+    const forward = Math.sign(h.vx) || dir() || 1;
+    h.vx = clamp(h.vx + forward * 115, -maxV() * 1.3, maxV() * 1.3);
+    h.vy = Math.max(-360, h.vy - 82);
+    uncoupleCooldown = .38;
+    Sfx.play('uncouple'); sparks(w.x, w.y, 8); sparks(h.x, h.y, 4);
   }
 }
 
@@ -531,15 +578,15 @@ function render() {
   cx.stroke();
   for (const w of tr) {
     if (w.h || !w.alive || w.att) continue;
-    const a = w.gnd ? w.ang : (w.a += (w.vx * .004 - w.a) * .1, w.a);
+    const a = w.visAng || 0;
     drawWagon(w, a, true);
     const tail = ch[ch.length - 1];
     if (state === 'play' && Math.hypot(w.x - tail.x, w.y - tail.y) < 130) {
       cx.strokeStyle = '#ffb81c'; cx.lineWidth = 3; cx.beginPath(); cx.arc(w.x, w.y, 24 + Math.sin(t * 8) * 3, 0, 7); cx.stroke();
     }
   }
-  for (let i = ch.length - 1; i >= 1; i--) drawWagon(ch[i], Math.atan2(ch[i - 1].y - ch[i].y, ch[i - 1].x - ch[i].x), false);
-  if (!h.dead) drawHead(h, ch.length > 1 ? Math.atan2(h.y - ch[1].y, h.x - ch[1].x) : h.ang || 0);
+  for (let i = ch.length - 1; i >= 1; i--) drawWagon(ch[i], ch[i].visAng || 0, false);
+  if (!h.dead) drawHead(h, h.visAng || h.ang || 0);
 
   for (const p of parts) { cx.globalAlpha = Math.max(0, p.l / p.m); cx.fillStyle = p.c; cx.fillRect(p.x - p.z / 2, p.y - p.z / 2, p.z, p.z); }
   cx.globalAlpha = 1; cx.font = 'bold 18px sans-serif'; cx.textAlign = 'center';
