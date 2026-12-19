@@ -15,7 +15,13 @@ export function buildLevel(def, idx) {
   const seg = (len, dy) => {
     const l = Math.hypot(len, dy);
     segs.push({ x1: x, y1: y, x2: x + len, y2: y + dy, nx: dy / l, ny: -len / l });
-    for (let px = 70; px < len - 30; px += 150) pick.push({ x: x + px, y: y + dy * (px / len) - 62, got: false });
+    for (let px = 70; px < len - 30; px += 150) {
+      const pickupX = x + px;
+      // El primer crédito quedaba detrás del tren al iniciar (cabeza en x=140).
+      // Se omite solo ese pickup inicial en todos los niveles.
+      if (pickupX < 140) continue;
+      pick.push({ x: pickupX, y: y + dy * (px / len) - 62, got: false });
+    }
     x += len; y += dy; maxY = Math.max(maxY, y);
   };
   for (const [k, len, dy] of def.t) {
