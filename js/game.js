@@ -216,7 +216,7 @@ function step(dt) {
     const travel = Math.hypot(mx, my);
     const magnet = magR() + 30 + Math.min(28, travel * .12);
     // La imantación no equivale a recoger: exige proximidad vertical y física.
-    const inMagnetLane = Math.abs(dy) < 58 + save.up.g * 10;
+    const inMagnetLane = Math.abs(dy) < 54;
     const pickupRadius = 22;
 
     if (sweptD < pickupRadius || d < pickupRadius) {
