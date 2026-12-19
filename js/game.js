@@ -47,7 +47,7 @@ const smoothAngle = (current, target, dt, rate = 10) => {
 };
 const run = { rescue: false };
 let clearInfo = { base: 0, doubled: false };
-const parts = [], texts = [];
+const parts = [], texts = [], deliveries = [];
 const HB = [.5, .9, .6, 1, .7, .4, .95, .55, .8, .45, .75, .65];
 
 // ---------- Canvas responsivo (DPR limitado) ----------
@@ -79,7 +79,7 @@ const chain = () => { const c = [tr[0]]; for (let i = 1; i < tr.length; i++) if 
 function loadAttempt() {
   lv = buildLevel(LEVELS[lvIdx], lvIdx);
   t = 0; inv = 0; earned = 0; safe = []; safeT = 0; shake = 0; uncoupleCooldown = 0;
-  parts.length = 0; texts.length = 0;
+  parts.length = 0; texts.length = 0; deliveries.length = 0;
   tr = [{ h: 1, r: 16, im: .5, vx: 0, vy: 0, ang: 0, visAng: 0 }];
   for (let i = 0; i < 3; i++) tr.push({ h: 0, r: 13, im: 1, att: true, alive: true, vx: 0, vy: 0, a: 0, ang: 0, visAng: 0 });
   tr.forEach((p, i) => { p.x = 140 - i * L; const g = groundAt(p.x); p.y = (g ? g.y : 0) - p.r; p.ang = 0; p.visAng = 0; p.px = p.x; p.py = p.y; });
@@ -160,7 +160,7 @@ function step(dt) {
   for (const p of tr) {
     if (p.alive === false) continue;
     p.x += p.vx * dt; p.y += p.vy * dt; p.gnd = false;
-    const g = groundAt(p.x);
+    const g = p.forcedFall ? null : groundAt(p.x);
     if (g) {
       const pen = p.y + p.r - g.y;
       if (pen > -8) p.gnd = true;
@@ -207,7 +207,19 @@ function step(dt) {
         if (p.h) { if (state === 'play') { sparks(p.x, p.y, 16); crash('Las púas te alcanzaron.'); } } else destroyWagon(p);
       }
     }
-    if (p.y > lv.killY) { if (p.h) { if (state === 'play') crash('Caíste al vacío.'); } else destroyWagon(p); }
+    if (p.y > lv.killY) {
+      if (p.h) {
+        if (state === 'play') {
+          // El vehículo amarillo es la unidad principal: al caer, arrastra al resto del tren.
+          for (const wagon of tr.slice(1)) {
+            if (!wagon.alive) continue;
+            wagon.att = false; wagon.forcedFall = true; wagon.gnd = false;
+            wagon.vx = h.vx * .65; wagon.vy = Math.max(wagon.vy, 120);
+          }
+          crash('El vehículo principal cayó al vacío.');
+        }
+      } else if (!p.forcedFall) destroyWagon(p);
+    }
   }
   if (h.gnd && Math.abs(h.vx) > 150 && Math.random() < dt * 40) dust(h.x - Math.sign(h.vx) * 14, h.y + 14, 1);
   if (state !== 'play') return;
@@ -239,6 +251,19 @@ function step(dt) {
     }
   }
   for (const z of lv.zones) {
+    // La entrega empieza al entrar en la estación: así el paquete recorre
+    // una distancia visible desde el vagón hasta el andén.
+    if (!z.dropped && h.x > z.x1) {
+      z.dropped = true;
+      const attached = chain();
+      if (attached.length > 1) {
+        const wagon = attached[attached.length - 1];
+        wagon.att = false;
+        wagon.vx = h.vx * .45;
+        wagon.vy = Math.min(wagon.vy, -55);
+        deliveries.push({ fromX: wagon.x, fromY: wagon.y - 12, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: .82 });
+      }
+    }
     if (!z.paid && h.x > z.x2) {
       z.paid = true;
       const n = 25 + 15 * nc; gain(n, h.x, h.y); Sfx.play('zone'); sparks(h.x, h.y, 10);
@@ -257,6 +282,10 @@ function updFx(dt) {
     p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
   }
   for (let i = texts.length - 1; i >= 0; i--) { const q = texts[i]; q.t -= dt; q.y -= 30 * dt; if (q.t <= 0) texts.splice(i, 1); }
+  for (let i = deliveries.length - 1; i >= 0; i--) {
+    deliveries[i].t += dt;
+    if (deliveries[i].t >= deliveries[i].duration) deliveries.splice(i, 1);
+  }
   shake = Math.max(0, shake - dt * 40);
   const h = tr[0], tx = h.x - VW * .33 + h.vx * .25, ty = h.y - VH * .62, k = Math.min(1, dt * 5);
   cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
@@ -419,7 +448,11 @@ function toggleMute() {
 }
 
 // ---------- Paneles ----------
-function panel_(name, html) { panel = name; ui.innerHTML = `<div class="panel">${html}</div>`; }
+function panel_(name, html) {
+  panel = name;
+  ui.innerHTML = `<div class="panel">${html}<p class="keys">Teclado: ↑ / ↓ para recorrer las opciones · Enter o Espacio para elegir · Esc para volver.</p></div>`;
+  ui.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
+}
 function hideUI() { panel = 'none'; ui.innerHTML = ''; }
 
 function showMenu() {
@@ -434,7 +467,7 @@ function showMenu() {
     <div class="chips">${chips}</div>
     <button data-a="shop">Tienda: ${save.credits} créditos</button>
     <button data-a="resetProgress">Reiniciar todos los niveles y créditos</button>
-    <p class="keys">A/D o flechas: mover. Espacio: acoplar o soltar el último vagón. R: reiniciar. P: pausa. M: sonido.</p>`);
+    <p class="keys">A/D o ←/→: mover. Espacio: acoplar o soltar vagón. R: reiniciar. P: pausa. M: sonido.</p>`);
 }
 
 function showFail(msg) {
@@ -494,15 +527,46 @@ ui.addEventListener('click', e => {
 const keys = { l: 0, r: 0 }, tch = { l: 0, r: 0 };
 addEventListener('keydown', e => {
   const k = e.code;
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(k)) e.preventDefault();
+  if (panel !== 'none') {
+    const options = [...ui.querySelectorAll('button:not(:disabled)')];
+    const current = options.indexOf(document.activeElement);
+    if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Space'].includes(k)) e.preventDefault();
+    if ((k === 'ArrowDown' || k === 'ArrowRight') && options.length) {
+      options[(current + 1 + options.length) % options.length].focus();
+      return;
+    }
+    if ((k === 'ArrowUp' || k === 'ArrowLeft') && options.length) {
+      options[(current <= 0 ? options.length : current) - 1].focus();
+      return;
+    }
+    if ((k === 'Enter' || k === 'Space') && !e.repeat) {
+      const target = options.includes(document.activeElement) ? document.activeElement : options[0];
+      if (target && !busy) target.click();
+      return;
+    }
+    if (k === 'Escape' && !e.repeat) {
+      if (panel === 'shop') back();
+      else if (panel === 'pause') togglePause();
+      else if (panel !== 'menu') {
+        // Usa la acción visible para conservar los flujos de anuncios al salir del panel de victoria.
+        const menuButton = ui.querySelector('[data-a="menu"]');
+        if (menuButton) menuButton.click();
+        else showMenu();
+      }
+      return;
+    }
+    if (k === 'KeyM' && !e.repeat) toggleMute();
+    return;
+  }
+  if (['ArrowLeft', 'ArrowRight', 'Space'].includes(k)) e.preventDefault();
   Sfx.unlock();
   if (k === 'ArrowLeft' || k === 'KeyA') keys.l = 1;
   else if (k === 'ArrowRight' || k === 'KeyD') keys.r = 1;
   else if (k === 'Space' && !e.repeat) couple();
   else if (k === 'KeyR' && !e.repeat) restart();
-  else if ((k === 'KeyP' || k === 'Escape') && !e.repeat) togglePause();
+  else if (k === 'KeyP' && !e.repeat) togglePause();
+  else if (k === 'Escape' && !e.repeat && paused) togglePause();
   else if (k === 'KeyM' && !e.repeat) toggleMute();
-  else if (k === 'Enter' && !e.repeat) { const b = ui.querySelector('.primary'); if (b && !busy) b.click(); }
   if ((keys.l || keys.r) && state === 'play' && waiting && !paused && !busy) startPlay();
 });
 addEventListener('keyup', e => {
@@ -536,6 +600,20 @@ function skyline(f, col, base, amp, w) {
   cx.fillStyle = col;
   const per = w * 12; let o = -((cam.x * f) % per); if (o > 0) o -= per;
   for (let x = o, i = 0; x < VW; x += w, i++) cx.fillRect(x, VH * base - amp * HB[i % 12], w + 1, VH);
+}
+
+function drawReceiver(x, groundY) {
+  cx.save(); cx.translate(x, groundY);
+  // Piernas, uniforme, brazos y cabeza: figura sencilla de recepción.
+  cx.strokeStyle = '#e8efe9'; cx.lineWidth = 4; cx.beginPath();
+  cx.moveTo(-4, -13); cx.lineTo(-7, -2); cx.moveTo(4, -13); cx.lineTo(7, -2); cx.stroke();
+  cx.fillStyle = '#3ad1b0'; cx.fillRect(-8, -31, 16, 19);
+  cx.strokeStyle = '#e8efe9'; cx.lineWidth = 3; cx.beginPath();
+  cx.moveTo(-8, -27); cx.lineTo(-15, -18); cx.moveTo(8, -27); cx.lineTo(14, -34); cx.stroke();
+  cx.fillStyle = '#e8c39a'; cx.beginPath(); cx.arc(0, -39, 7, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = '#0e2229'; cx.fillRect(-7, -46, 14, 4);
+  cx.fillStyle = '#ffb81c'; cx.fillRect(-7, -47, 14, 3);
+  cx.restore();
 }
 
 function drawHead(h, a) {
@@ -579,6 +657,20 @@ function render() {
     cx.fillStyle = '#10262e'; cx.fillRect(z.x1, z.y - 120, 6, 112); cx.fillRect(z.x2 - 6, z.y - 120, 6, 112);
     cx.fillStyle = z.paid ? '#3ad1b0' : '#ffb81c'; cx.fillRect(z.x1, z.y - 130, z.x2 - z.x1, 22);
     cx.fillStyle = '#0e2229'; cx.font = 'bold 15px sans-serif'; cx.textAlign = 'center'; cx.fillText(z.paid ? 'ENTREGADO' : 'CARGA', (z.x1 + z.x2) / 2, z.y - 114);
+    // Pequeño andén y persona receptora, puramente visuales.
+    const stationX = (z.x1 + z.x2) / 2;
+    cx.fillStyle = '#c4622d'; cx.fillRect(stationX - 52, z.y - 88, 72, 7);
+    cx.fillStyle = '#e8efe9'; cx.fillRect(stationX - 48, z.y - 81, 4, 14); cx.fillRect(stationX + 12, z.y - 81, 4, 14);
+    drawReceiver(stationX + 34, z.y);
+  }
+  for (const d of deliveries) {
+    const q = clamp(d.t / d.duration, 0, 1);
+    const x = d.fromX + (d.toX - d.fromX) * q;
+    const y = d.fromY + (d.toY - d.fromY) * q - Math.sin(q * Math.PI) * 48;
+    cx.save(); cx.translate(x, y); cx.rotate(q * Math.PI * 2);
+    cx.fillStyle = '#b9783e'; cx.fillRect(-7, -6, 14, 12);
+    cx.strokeStyle = '#f2d6a2'; cx.lineWidth = 2; cx.strokeRect(-7, -6, 14, 12);
+    cx.beginPath(); cx.moveTo(0, -6); cx.lineTo(0, 6); cx.stroke(); cx.restore();
   }
   for (const s of lv.spikes) {
     if (s.x + s.w < x0 || s.x > x1) continue;
