@@ -162,8 +162,13 @@ function step(dt) {
     p.x += p.vx * dt; p.y += p.vy * dt; p.gnd = false;
     // Si la cabeza entra en un hueco mientras desciende, toda la formación cae
     // unida: los vagones no se destruyen por separado ni recuperan apoyo.
-    if (p.h && state === 'play' && !groundAt(p.x) && p.vy > 0) {
-      for (const unit of tr) if (unit.alive !== false) unit.forcedFall = true;
+    if (state === 'play' && !groundAt(p.x) && p.vy > 0) {
+      // Si una unidad de la formación queda sin superficie al descender,
+      // la cadena acoplada pierde apoyo y cae; una unidad libre cae sola.
+      const attached = chain();
+      if (attached.includes(p)) {
+        for (const unit of attached) unit.forcedFall = true;
+      } else p.forcedFall = true;
     }
     const g = p.forcedFall ? null : groundAt(p.x);
     if (g) {
@@ -193,10 +198,11 @@ function step(dt) {
       if (w.broken) continue;
       const top = w.y - w.h;
       if (p.x + p.r > w.x && p.x - p.r < w.x + w.w && p.y + p.r > top && p.y - p.r < w.y) {
-        if (p.h && Math.abs(p.vx) > 340) {
-          w.broken = true; p.vx *= .8; shake = 11; Sfx.play('smash');
-          spawn(w.x + w.w / 2, w.y - w.h / 2, 22, '#c4622d', 330, .8, 900, 4); sparks(w.x, w.y - 40, 10);
-          if (state === 'play') { gain(10, w.x, w.y - w.h); }
+        if (p.h) {
+          // Cualquier contacto, incluso mínimo, con un obstáculo naranja
+          // elimina visualmente la locomotora y termina el intento.
+          sparks(p.x, p.y, 16);
+          crash('La locomotora amarilla tocó un obstáculo naranja.');
         } else {
           const left = p.x < w.x + w.w / 2;
           p.x = left ? w.x - p.r : w.x + w.w + p.r;
@@ -226,16 +232,15 @@ function step(dt) {
       } else if (!p.forcedFall) destroyWagon(p);
     }
   }
-  // Orden físico invariable: la locomotora amarilla nunca puede quedar detrás
-  // de un vagón acoplado, incluso tras impactos, saltos o cambios de velocidad.
+  // Orden físico fijo y separación mínima: amarillo primero y cada vagón
+  // detrás del anterior. La distancia evita que los sprites se superpongan.
   const orderedTrain = chain();
   for (let i = 1; i < orderedTrain.length; i++) {
     const front = orderedTrain[i - 1], rear = orderedTrain[i];
-    if (front.x < rear.x + 24) {
-      const correction = (rear.x + 24 - front.x) * .5;
-      front.x += correction; rear.x -= correction;
-      const sharedVx = (front.vx + rear.vx) * .5;
-      front.vx = sharedVx; rear.vx = sharedVx;
+    const minGap = L;
+    if (rear.x > front.x - minGap) {
+      rear.x = front.x - minGap;
+      if (rear.vx > front.vx) rear.vx = front.vx;
     }
   }
   if (h.gnd && Math.abs(h.vx) > 150 && Math.random() < dt * 40) dust(h.x - Math.sign(h.vx) * 14, h.y + 14, 1);
@@ -273,17 +278,10 @@ function step(dt) {
     if (!z.dropped && h.x > z.x1) {
       z.dropped = true;
       const attached = chain();
-      let fromX = h.x - 34, fromY = h.y - 12;
-      if (attached.length > 1) {
-        const wagon = attached[attached.length - 1];
-        fromX = wagon.x; fromY = wagon.y - 12;
-        wagon.att = false;
-        wagon.vx = h.vx * .45;
-        wagon.vy = Math.min(wagon.vy, -55);
-      }
-      // La entrega visual ocurre siempre al cruzar la estación, aunque el jugador
-      // ya haya desacoplado todos los vagones: nunca desaparece el paquetito.
-      deliveries.push({ fromX, fromY, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: 1.35 });
+      const tail = attached[attached.length - 1] || h;
+      // El paquete se representa como una animación independiente: ningún
+      // vagón se desacopla ni cambia de lugar al atravesar la estación.
+      deliveries.push({ fromX: tail.x, fromY: tail.y - 12, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: 1.35 });
     }
     if (!z.paid && h.x > z.x2) {
       z.paid = true;
@@ -370,16 +368,23 @@ function win() {
 }
 
 function doRescue() {
-  // Recupera en terreno firme y deja toda la formación antes del obstáculo/hueco,
-  // no encima del borde ni dentro del vacío que provocó el siniestro.
+  // Busca un bloque continuo con apoyo real bajo cada unidad; así ningún
+  // vagón reaparece colgando sobre un hueco tras el anuncio de rescate.
   const s = safe.length ? safe[Math.max(0, safe.length - 5)] : { x: 140, y: 0 };
-  const rescueX = Math.max(140, s.x - 90);
-  tr.forEach((p, i) => {
+  const formation = tr.filter(p => p.alive !== false || p.h);
+  let rescueX = 140;
+  const startX = Math.max(140, s.x - 90);
+  for (let candidate = startX; candidate >= 140; candidate -= 4) {
+    const supported = formation.every((p, i) => !!groundAt(candidate - i * L));
+    if (supported) { rescueX = candidate; break; }
+  }
+  formation.forEach((p, i) => {
     p.dead = false; p.vx = p.vy = 0; p.forcedFall = false;
+    p.alive = true; p.att = !p.h;
     p.x = rescueX - i * L;
-    if (!p.h) { p.alive = true; p.att = true; }
-    const g = groundAt(p.x) || groundAt(rescueX) || groundAt(140);
+    const g = groundAt(p.x);
     p.y = g.y - p.r - 2;
+    p.gnd = true;
   });
   safe = safe.filter(point => point.x <= rescueX);
   inv = 1.5; state = 'play'; waiting = true; Sfx.play('rescue');
@@ -570,6 +575,10 @@ addEventListener('keydown', e => {
       if (target && !busy) target.click();
       return;
     }
+    if (k === 'KeyR' && !e.repeat && (panel === 'clear' || panel === 'fail')) {
+      startRun(lvIdx);
+      return;
+    }
     if (k === 'Escape' && !e.repeat) {
       if (panel === 'shop') back();
       else if (panel === 'pause') togglePause();
@@ -635,7 +644,13 @@ function drawReceiver(x, groundY) {
   cx.moveTo(-4, -13); cx.lineTo(-7, -2); cx.moveTo(4, -13); cx.lineTo(7, -2); cx.stroke();
   cx.fillStyle = '#3ad1b0'; cx.fillRect(-8, -31, 16, 19);
   cx.strokeStyle = '#e8efe9'; cx.lineWidth = 3; cx.beginPath();
-  cx.moveTo(-8, -27); cx.lineTo(-15, -18); cx.moveTo(8, -27); cx.lineTo(14, -34); cx.stroke();
+  cx.moveTo(-8, -27); cx.lineTo(-15, -18); cx.stroke();
+  // Brazo derecho animado saludando desde el hombro.
+  cx.save(); cx.translate(8, -27);
+  cx.rotate(-0.85 + Math.sin(t * 7) * 0.58);
+  cx.beginPath(); cx.moveTo(0, 0); cx.lineTo(0, -17); cx.stroke();
+  cx.beginPath(); cx.arc(0, -19, 2.5, 0, Math.PI * 2); cx.fillStyle = '#e8c39a'; cx.fill();
+  cx.restore();
   cx.fillStyle = '#e8c39a'; cx.beginPath(); cx.arc(0, -39, 7, 0, Math.PI * 2); cx.fill();
   cx.fillStyle = '#0e2229'; cx.fillRect(-7, -46, 14, 4);
   cx.fillStyle = '#ffb81c'; cx.fillRect(-7, -47, 14, 3);
