@@ -6,6 +6,10 @@ const $ = s => document.querySelector(s);
 const cv = $('#c'), cx = cv.getContext('2d', { alpha: false });
 const ui = $('#ui'), hud = $('#hud'), touchUI = $('#touch'), hint = $('#hint'), wipeEl = $('#wipe');
 const G = 1100, L = 44, DT = 1 / 120;
+const LIP = 12;            // tolerancia de "roce" al llegar al siguiente bloque (px)
+const MIN_SEP = 34;        // separación mínima entre cualquier par de vagones (sin superposición)
+const SPAWN_X = 140;
+const SMASH_WALLS = true;  // true: el amarillo rompe muros naranja a >340 px/s; false: cualquier roce naranja lo destruye
 const isTouch = matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window;
 
 // ---------- Guardado ----------
@@ -38,6 +42,7 @@ let lv, tr, cam = { x: 0, y: 0 }, t = 0, inv = 0, shake = 0, safe = [], safeT = 
 let state = 'menu', panel = 'none', paused = false, adActive = false, waiting = true, busy = false;
 let lvIdx = 0, failStreak = 0, earned = 0, lastWhy = '', shopFrom = 'menu';
 let uncoupleCooldown = 0;
+let crashInfo = { x: SPAWN_X, void: false };
 const ANGLE_LIMIT = 0.62;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const angleDelta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -74,15 +79,54 @@ function groundAt(x) {
   }
   return null;
 }
+// Cara lateral de los huecos: si el punto llega al borde del siguiente bloque por debajo de su
+// superficie (más que el roce LIP) choca con la pared y cae; nunca se "teletransporta" encima.
+function pitFaces(p) {
+  for (const s of lv.segs) {
+    if (s.gapL && p.x < s.x1 && p.x + p.r > s.x1 && p.y + p.r > s.y1 + LIP) {
+      p.x = s.x1 - p.r; if (p.vx > 0) p.vx *= -.1; if (p.h) p.falling = true;
+    }
+    if (s.gapR && p.x > s.x2 && p.x - p.r < s.x2 && p.y + p.r > s.y2 + LIP) {
+      p.x = s.x2 + p.r; if (p.vx < 0) p.vx *= -.1; if (p.h) p.falling = true;
+    }
+  }
+}
+// Altura de la superficie del bloque que el punto tiene por delante (null si no hay ninguno).
+function landingRef(p) {
+  const sd = Math.sign(p.vx) || 0;
+  let best = null, bd = 1e9;
+  for (const s of lv.segs) {
+    if (s.gapL && sd >= 0 && s.x1 >= p.x - p.r) { const d = s.x1 - p.x; if (d < bd) { bd = d; best = s.y1; } }
+    if (s.gapR && sd <= 0 && s.x2 <= p.x + p.r) { const d = p.x - s.x2; if (d < bd) { bd = d; best = s.y2; } }
+  }
+  return best;
+}
+// Separación estricta: ningún par de unidades vivas puede superponerse (orden = índice en tr).
+function separate() {
+  const u = tr.filter(p => p.alive !== false && !(p.h && p.dead));
+  for (let pass = 0; pass < 4; pass++) for (let i = 0; i < u.length; i++) for (let j = i + 1; j < u.length; j++) {
+    const a = u[i], b = u[j];
+    let dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d >= MIN_SEP) continue;
+    if (d < 1e-3) { dx = -1; dy = 0; d = 1; }
+    const nx = dx / d, ny = dy / d, im = a.im + b.im, push = (MIN_SEP - d) / im;
+    a.x -= nx * push * a.im; a.y -= ny * push * a.im;
+    b.x += nx * push * b.im; b.y += ny * push * b.im;
+    const rel = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+    if (rel < 0) { const k = -rel / im; a.vx -= k * a.im * nx; a.vy -= k * a.im * ny; b.vx += k * b.im * nx; b.vy += k * b.im * ny; }
+  }
+}
 const chain = () => { const c = [tr[0]]; for (let i = 1; i < tr.length; i++) if (tr[i].att && tr[i].alive) c.push(tr[i]); return c; };
 
 function loadAttempt() {
   lv = buildLevel(LEVELS[lvIdx], lvIdx);
+  lv.segs.forEach((sg, i, a) => { sg.gapL = i > 0 && a[i - 1].x2 < sg.x1 - .5; sg.gapR = i < a.length - 1 && a[i + 1].x1 > sg.x2 + .5; });
+  crashInfo = { x: SPAWN_X, void: false };
   t = 0; inv = 0; earned = 0; safe = []; safeT = 0; shake = 0; uncoupleCooldown = 0;
   parts.length = 0; texts.length = 0; deliveries.length = 0;
   tr = [{ h: 1, r: 16, im: .5, vx: 0, vy: 0, ang: 0, visAng: 0 }];
   for (let i = 0; i < 3; i++) tr.push({ h: 0, r: 13, im: 1, att: true, alive: true, vx: 0, vy: 0, a: 0, ang: 0, visAng: 0 });
-  tr.forEach((p, i) => { p.x = 140 - i * L; const g = groundAt(p.x); p.y = (g ? g.y : 0) - p.r; p.ang = 0; p.visAng = 0; p.px = p.x; p.py = p.y; });
+  tr.forEach((p, i) => { p.x = SPAWN_X - i * L; const g = groundAt(p.x); p.y = (g ? g.y : 0) - p.r; p.ang = 0; p.visAng = 0; p.px = p.x; p.py = p.y; p.air = 0; p.falling = false; });
   cam.x = tr[0].x - VW * .33; cam.y = tr[0].y - VH * .62;
   $('#hSector').textContent = `Sector ${lvIdx + 1}: ${lv.name}`;
 }
@@ -160,18 +204,12 @@ function step(dt) {
   for (const p of tr) {
     if (p.alive === false) continue;
     p.x += p.vx * dt; p.y += p.vy * dt; p.gnd = false;
-    // Si la cabeza entra en un hueco mientras desciende, toda la formación cae
-    // unida: los vagones no se destruyen por separado ni recuperan apoyo.
-    if (state === 'play' && !groundAt(p.x) && p.vy > 0) {
-      // Si una unidad de la formación queda sin superficie al descender,
-      // la cadena acoplada pierde apoyo y cae; una unidad libre cae sola.
-      const attached = chain();
-      if (attached.includes(p)) {
-        for (const unit of attached) unit.forcedFall = true;
-      } else p.forcedFall = true;
-    }
-    const g = p.forcedFall ? null : groundAt(p.x);
+    // Caras laterales de los huecos: nada se cuela bajo el siguiente bloque.
+    pitFaces(p);
+    // Solo hay suelo bajo la proyección real de un segmento: no existe suelo fantasma en los huecos.
+    const g = groundAt(p.x);
     if (g) {
+      if (p.h) p.falling = false;
       const pen = p.y + p.r - g.y;
       if (pen > -8) p.gnd = true;
       if (pen > 0) {
@@ -183,12 +221,21 @@ function step(dt) {
         }
       }
       p.ang = smoothAngle(p.ang || 0, Math.atan2(g.nx, -g.ny), dt, 12);
+    } else if (p.h && !p.dead && !p.falling) {
+      // Sin superficie bajo el amarillo: si ya quedó por debajo del bloque que tiene delante
+      // (o no hay ninguno) no llegará a rozarlo: cae, y con él todo el tren acoplado.
+      const ref = landingRef(p);
+      if (ref === null ? p.vy > 0 : p.y + p.r > ref + LIP) p.falling = true;
     }
-    // Sin apoyo real, el vehículo pierde gradualmente el impulso horizontal.
-    // La gravedad sigue actuando incluso si todavía hay una plataforma más adelante.
-    if (!p.gnd) {
-      p.vx *= Math.exp(-1.35 * dt);
-      if (p.h) p.vy += 180 * dt;
+    if (p.gnd) p.air = 0;
+    else {
+      p.air += dt;
+      const committed = p.h && p.falling;
+      // El impulso horizontal se pierde de forma progresiva: casi nada al inicio de un salto
+      // válido y con fuerza cuando ya no hay forma de alcanzar el siguiente bloque.
+      const k = committed ? 1.35 : p.air > .35 ? 1.35 * clamp((p.air - .35) / .5, 0, 1) : .08;
+      p.vx *= Math.exp(-k * dt);
+      if (committed) p.vy += 180 * dt;
     }
     const airAngle = p.h
       ? Math.atan2(-p.vy, Math.max(80, Math.abs(p.vx))) * Math.sign(p.vx || 1)
@@ -198,57 +245,36 @@ function step(dt) {
       if (w.broken) continue;
       const top = w.y - w.h;
       if (p.x + p.r > w.x && p.x - p.r < w.x + w.w && p.y + p.r > top && p.y - p.r < w.y) {
-        if (p.h && Math.abs(p.vx) > 340) {
-          // Recupera la mecánica original: a suficiente velocidad la
-          // locomotora rompe el muro naranja y conserva parte del impulso.
+        if (p.h && SMASH_WALLS && Math.abs(p.vx) > 340) {
           w.broken = true; p.vx *= .8; shake = 11; Sfx.play('smash');
           spawn(w.x + w.w / 2, w.y - w.h / 2, 22, '#c4622d', 330, .8, 900, 4);
           sparks(w.x, w.y - 40, 10);
           if (state === 'play') gain(10, w.x, w.y - w.h);
         } else if (p.h) {
-          // Si la locomotora llega demasiado lento, el impacto termina el intento.
           sparks(p.x, p.y, 16);
-          crash('La locomotora amarilla no tuvo velocidad suficiente para romper el muro naranja.');
+          crash(SMASH_WALLS ? 'La locomotora amarilla no tuvo velocidad suficiente para romper el muro naranja.' : 'Roce naranja: el vagón amarillo se destruyó.');
         } else {
           const left = p.x < w.x + w.w / 2;
           p.x = left ? w.x - p.r : w.x + w.w + p.r;
-          if (p.vx * (left ? 1 : -1) > 0) {
-            if (p.h && Math.abs(p.vx) > 150) { shake = Math.max(shake, 7); Sfx.play('bump'); sparks(p.x, p.y, 6); }
-            p.vx *= -.25;
-          }
+          if (p.vx * (left ? 1 : -1) > 0) p.vx *= -.25;
         }
       }
     }
-    if (inv <= 0) for (const s of lv.spikes) {
-      if (s.h > .6 && p.x > s.x - p.r * .4 && p.x < s.x + s.w + p.r * .4 && p.y + p.r > s.y - 22) {
-        if (p.h) { if (state === 'play') { sparks(p.x, p.y, 16); crash('Las púas te alcanzaron.'); } } else destroyWagon(p);
-      }
+    for (const sp of lv.spikes) {
+      if (p.h) {
+        // Cualquier contacto del amarillo con la púa naranja (extendida o en aviso) lo destruye.
+        if (inv > 0 || p.dead || state !== 'play' || !(sp.h > .1 || sp.warn)) continue;
+        const top = sp.y - 4 - 22 * Math.max(sp.h, .1);
+        const dx = Math.max(sp.x - p.x, 0, p.x - (sp.x + sp.w)), dy = Math.max(top - p.y, 0, p.y - sp.y);
+        if (Math.hypot(dx, dy) < p.r) { sparks(p.x, p.y, 16); crash('Roce naranja: el vagón amarillo se destruyó al tocar las púas.'); }
+      } else if (inv <= 0 && sp.h > .6 && p.x > sp.x - p.r * .4 && p.x < sp.x + sp.w + p.r * .4 && p.y + p.r > sp.y - 22) destroyWagon(p);
     }
     if (p.y > lv.killY) {
-      if (p.h) {
-        if (state === 'play') {
-          // El vehículo amarillo es la unidad principal: al caer, arrastra al resto del tren.
-          for (const wagon of tr.slice(1)) {
-            if (!wagon.alive) continue;
-            wagon.att = false; wagon.forcedFall = true; wagon.gnd = false;
-            wagon.vx = h.vx * .65; wagon.vy = Math.max(wagon.vy, 120);
-          }
-          crash('El vehículo principal cayó al vacío.');
-        }
-      } else if (!p.forcedFall) destroyWagon(p);
+      if (p.h) { if (state === 'play') crash('El vagón amarillo cayó al vacío y arrastró a todo el tren.', 'void'); }
+      else if (!(h.falling && p.att)) destroyWagon(p);
     }
   }
-  // Orden físico fijo y separación mínima: amarillo primero y cada vagón
-  // detrás del anterior. La distancia evita que los sprites se superpongan.
-  const orderedTrain = chain();
-  for (let i = 1; i < orderedTrain.length; i++) {
-    const front = orderedTrain[i - 1], rear = orderedTrain[i];
-    const minGap = L;
-    if (rear.x > front.x - minGap) {
-      rear.x = front.x - minGap;
-      if (rear.vx > front.vx) rear.vx = front.vx;
-    }
-  }
+  separate();
   if (h.gnd && Math.abs(h.vx) > 150 && Math.random() < dt * 40) dust(h.x - Math.sign(h.vx) * 14, h.y + 14, 1);
   if (state !== 'play') return;
 
@@ -279,15 +305,13 @@ function step(dt) {
     }
   }
   for (const z of lv.zones) {
-    // La entrega empieza al entrar en la estación: así el paquete recorre
-    // una distancia visible desde el vagón hasta el andén.
-    if (!z.dropped && h.x > z.x1) {
-      z.dropped = true;
-      const attached = chain();
-      const tail = attached[attached.length - 1] || h;
-      // El paquete se representa como una animación independiente: ningún
-      // vagón se desacopla ni cambia de lugar al atravesar la estación.
-      deliveries.push({ fromX: tail.x, fromY: tail.y - 12, toX: (z.x1 + z.x2) / 2 - 12, toY: z.y - 34, t: 0, duration: 1.35 });
+    z.sent = z.sent || [];
+    const rx = (z.x1 + z.x2) / 2 + 34;           // posición del receptor
+    // Cada vagón acoplado lanza su paquete al pasar junto a la estación. Nada se desacopla.
+    for (const u of chain()) {
+      if (u.h || z.sent.includes(u) || Math.abs(u.x - rx) > 70) continue;
+      z.sent.push(u); z.wave = 1.6;
+      deliveries.push({ fromX: u.x, fromY: u.y - 12, toX: rx - 4, toY: z.y - 38, t: 0, duration: .8 });
     }
     if (!z.paid && h.x > z.x2) {
       z.paid = true;
@@ -311,6 +335,7 @@ function updFx(dt) {
     deliveries[i].t += dt;
     if (deliveries[i].t >= deliveries[i].duration) deliveries.splice(i, 1);
   }
+  for (const z of lv.zones) if (z.wave > 0) z.wave -= dt;
   shake = Math.max(0, shake - dt * 40);
   const h = tr[0], tx = h.x - VW * .33 + h.vx * .25, ty = h.y - VH * .62, k = Math.min(1, dt * 5);
   cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
@@ -323,14 +348,11 @@ function couple() {
   // El cooldown bloquea tanto desacoplar como volver a acoplar por rebote.
   if (uncoupleCooldown > 0) return;
   const ch = chain(), tail = ch[ch.length - 1];
-  let best = null, bd = 130;
-  for (const w of tr) {
-    if (w.h || !w.alive || w.att) continue;
-    const d = Math.hypot(w.x - tail.x, w.y - tail.y);
-    if (d < bd) { bd = d; best = w; }
-  }
+  // Orden inmutable: solo se reengancha el vagón libre de menor índice (el siguiente de la fila).
+  const next = tr.find(w => !w.h && w.alive && !w.att);
+  const best = next && Math.hypot(next.x - tail.x, next.y - tail.y) < 130 ? next : null;
   if (best) { best.att = true; Sfx.play('couple'); sparks(best.x, best.y, 8); }
-  else if (ch.length > 1 && uncoupleCooldown <= 0) {
+  else if (ch.length > 1 && uncoupleCooldown <= 0 && !tr[0].falling) {
     const w = ch[ch.length - 1], h = tr[0];
     const forward = Math.sign(h.vx) || dir() || 1;
 
@@ -351,10 +373,12 @@ function couple() {
 
 function startPlay() { waiting = false; hint.textContent = ''; P.gameplayStart(); }
 
-function crash(why) {
+function crash(why, kind) {
   if (state !== 'play') return;
   state = 'fail'; lastWhy = why;
   const h = tr[0]; h.dead = true;
+  crashInfo = { x: h.x, void: kind === 'void' };
+  for (const w of tr.slice(1)) w.att = false;   // el resto del tren queda libre al desaparecer el amarillo
   spawn(h.x, h.y, 30, '#ffb81c', 380, .9, 900, 4); sparks(h.x, h.y, 20);
   shake = 16; Sfx.play('crash'); P.gameplayStop();
   failStreak++; persist();
@@ -373,27 +397,45 @@ function win() {
   setTimeout(() => { if (state === 'clear') showClear(); }, 600);
 }
 
-function doRescue() {
-  // Busca un bloque continuo con apoyo real bajo cada unidad; así ningún
-  // vagón reaparece colgando sobre un hueco tras el anuncio de rescate.
-  const s = safe.length ? safe[Math.max(0, safe.length - 5)] : { x: 140, y: 0 };
-  const formation = tr.filter(p => p.alive !== false || p.h);
-  let rescueX = 140;
-  const startX = Math.max(140, s.x - 90);
-  for (let candidate = startX; candidate >= 140; candidate -= 4) {
-    const supported = formation.every((p, i) => !!groundAt(candidate - i * L));
-    if (supported) { rescueX = candidate; break; }
+function gapsList() {
+  const out = [];
+  for (let i = 0; i < lv.segs.length - 1; i++) if (lv.segs[i + 1].x1 > lv.segs[i].x2 + .5) out.push([lv.segs[i].x2, lv.segs[i + 1].x1]);
+  return out;
+}
+// ¿Puede colocarse el tren con la cabeza en x, con TODOS los vagones sobre un tramo continuo?
+function rescueOk(x, flatOnly, gaps) {
+  const back = x - 3 * L - 22, front = x + 22;
+  for (const [a, b] of gaps) if (b > back && a < front) return false;
+  for (let i = 0; i < tr.length; i++) {
+    const g = groundAt(x - i * L);
+    if (!g || (flatOnly && Math.abs(g.nx) > .05)) return false;
   }
-  formation.forEach((p, i) => {
-    p.dead = false; p.vx = p.vy = 0; p.forcedFall = false;
-    p.alive = true; p.att = !p.h;
-    p.x = rescueX - i * L;
-    const g = groundAt(p.x);
-    p.y = g.y - p.r - 2;
-    p.gnd = true;
+  for (const sp of lv.spikes) if (front + 40 > sp.x && back - 40 < sp.x + sp.w) return false;
+  for (const w of lv.walls) if (!w.broken && front + 40 > w.x && back - 40 < w.x + w.w) return false;
+  return true;
+}
+function doRescue() {
+  const gaps = gapsList(), dx = crashInfo.x;
+  let start = dx - 260;                                    // margen de arranque antes del peligro
+  if (crashInfo.void) {
+    let gs = -1e9; for (const [a] of gaps) if (a <= dx + 1) gs = Math.max(gs, a);
+    if (gs > -1e9) start = gs - 220;                        // carrerilla antes del hueco que causó la caída
+  }
+  let rx = null;
+  for (const flat of [true, false]) {
+    for (let x = start; x >= SPAWN_X && rx === null; x -= 4) if (rescueOk(x, flat, gaps)) rx = x;
+    for (let x = start + 4; x <= start + 200 && rx === null; x += 4) if (rescueOk(x, flat, gaps)) rx = x;
+    if (rx !== null) break;
+  }
+  if (rx === null) rx = SPAWN_X;
+  tr.forEach((p, i) => {
+    p.dead = false; p.alive = true; p.att = !p.h; p.falling = false;
+    p.vx = p.vy = 0; p.air = 0; p.gnd = true; p.ang = 0; p.visAng = 0;
+    p.x = rx - i * L; const g = groundAt(p.x); p.y = (g ? g.y : 0) - p.r; p.px = p.x; p.py = p.y;
   });
-  safe = safe.filter(point => point.x <= rescueX);
+  safe = []; safeT = 0; uncoupleCooldown = 0;
   inv = 1.5; state = 'play'; waiting = true; Sfx.play('rescue');
+  cam.x = tr[0].x - VW * .33; cam.y = tr[0].y - VH * .62;
   hint.textContent = isTouch ? 'Toca ▶ para continuar' : 'Pulsa D o → para continuar';
   hud.hidden = false; touchUI.hidden = !isTouch;
 }
@@ -410,15 +452,14 @@ function startRun(i) { lvIdx = i; run.rescue = false; failStreak = 0; goPlay(); 
 
 function resetProgress() {
   if (busy || adActive) return;
-  if (!confirm('¿Reiniciar todo el progreso? Se borrarán los créditos, niveles desbloqueados y mejoras.')) return;
-  save.credits = 0;
-  save.unlocked = 1;
-  save.up.m = 0; save.up.b = 0; save.up.g = 0;
-  persist();
-  lvIdx = 0; failStreak = 0; run.rescue = false;
-  showMenu();
+  panel_('reset', `<h2>Reiniciar todo</h2><p>Se borrarán los créditos, los sectores desbloqueados y las mejoras. No se puede deshacer.</p>
+    <button class="primary" data-a="menu">Cancelar</button><button class="alt" data-a="resetDo">Sí, borrar todo</button>`);
 }
-
+function resetDo() {
+  save.credits = 0; save.unlocked = 1; save.up.m = 0; save.up.b = 0; save.up.g = 0;
+  persist(); lvIdx = 0; failStreak = 0; run.rescue = false; showMenu();
+}
+function prevLevel() { if (busy || adActive || lvIdx <= 0) return; startRun(lvIdx - 1); }
 
 // Reinicio instantáneo: nunca pasa por un anuncio recompensado.
 function restart() {
@@ -473,7 +514,7 @@ function togglePause() {
   if (busy || adActive) return;
   if (!paused && state === 'play' && panel === 'none') {
     paused = true; P.gameplayStop(); syncAudio();
-    panel_('pause', `<h2>Pausa</h2><button class="primary" data-a="resume">Continuar</button><button data-a="restart">Reiniciar sector</button><button data-a="menu">Menú</button>`);
+    panel_('pause', `<h2>Pausa</h2><button class="primary" data-a="resume">Continuar</button><button data-a="restart">Reiniciar sector</button><button data-a="prevLevel" ${lvIdx ? '' : 'disabled'}>Repetir nivel anterior</button><button data-a="menu">Menú</button>`);
   } else if (paused) {
     paused = false; hideUI(); syncAudio(); if (!waiting) P.gameplayStart();
   }
@@ -487,7 +528,7 @@ function toggleMute() {
 // ---------- Paneles ----------
 function panel_(name, html) {
   panel = name;
-  ui.innerHTML = `<div class="panel">${html}<p class="keys">Teclado: ↑ / ↓ para recorrer las opciones · Enter o Espacio para elegir · Esc para volver.</p></div>`;
+  ui.innerHTML = `<div class="panel">${html}${html.includes('class="keys"') ? '' : '<p class="keys">Teclado: ↑ ↓ recorrer · Enter o Espacio elegir · Esc volver · R repetir nivel · B nivel anterior.</p>'}</div>`;
   ui.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
 }
 function hideUI() { panel = 'none'; ui.innerHTML = ''; }
@@ -511,7 +552,8 @@ function showFail(msg) {
   state = 'fail'; if (msg) lastWhy = msg;
   panel_('fail', `<h2>Siniestro</h2><p>${lastWhy}</p>
     <button class="primary" data-a="retry">Reintentar</button>
-    <button class="alt" data-a="rescue">Rescate: seguir desde aquí (anuncio)</button>
+    <button class="alt" data-a="rescue">Rescate: seguir antes del peligro (anuncio)</button>
+    <button data-a="prevLevel" ${lvIdx ? '' : 'disabled'}>Repetir nivel anterior</button>
     <button data-a="shop">Tienda: ${save.credits} créditos</button><button data-a="menu">Menú</button>`);
 }
 
@@ -522,6 +564,7 @@ function showClear() {
     ${clearInfo.doubled ? '' : `<button class="alt" data-a="double">Duplicar créditos: +${clearInfo.base} (anuncio)</button>`}
     ${last ? '<p>Has completado todos los sectores.</p>' : '<button class="primary" data-a="next">Siguiente sector</button>'}
     <button data-a="repeatLevel">Repetir este sector</button>
+    <button data-a="prevLevel" ${lvIdx ? '' : 'disabled'}>Repetir nivel anterior</button>
     <button data-a="shop">Tienda</button><button data-a="menu">Menú</button>`);
 }
 
@@ -544,7 +587,7 @@ function back() { ({ menu: showMenu, fail: () => showFail(), clear: showClear })
 
 const ACT = {
   sector: b => startRun(+b.dataset.i),
-  resetProgress,
+  resetProgress, resetDo, prevLevel,
   shop: () => showShop(panel),
   back, buy: b => buy(b.dataset.id), retry, rescue, double: doubleCredits,
   next: () => leaveClear(() => startRun(lvIdx + 1)),
@@ -582,9 +625,10 @@ addEventListener('keydown', e => {
       return;
     }
     if (k === 'KeyR' && !e.repeat && (panel === 'clear' || panel === 'fail' || panel === 'pause')) {
-      startRun(lvIdx);
+      if (panel === 'fail') retry(); else startRun(lvIdx);
       return;
     }
+    if (k === 'KeyB' && !e.repeat && (panel === 'clear' || panel === 'fail' || panel === 'pause')) { prevLevel(); return; }
     if (k === 'Escape' && !e.repeat) {
       if (panel === 'shop') back();
       else if (panel === 'pause') togglePause();
@@ -643,7 +687,7 @@ function skyline(f, col, base, amp, w) {
   for (let x = o, i = 0; x < VW; x += w, i++) cx.fillRect(x, VH * base - amp * HB[i % 12], w + 1, VH);
 }
 
-function drawReceiver(x, groundY) {
+function drawReceiver(x, groundY, boost) {
   cx.save(); cx.translate(x, groundY);
   // Piernas, uniforme, brazos y cabeza: figura sencilla de recepción.
   cx.strokeStyle = '#e8efe9'; cx.lineWidth = 4; cx.beginPath();
@@ -653,7 +697,7 @@ function drawReceiver(x, groundY) {
   cx.moveTo(-8, -27); cx.lineTo(-15, -18); cx.stroke();
   // Brazo derecho animado saludando desde el hombro.
   cx.save(); cx.translate(8, -27);
-  cx.rotate(-0.85 + Math.sin(t * 7) * 0.58);
+  cx.rotate(-0.85 + Math.sin(t * (boost ? 12 : 7)) * (boost ? 0.85 : 0.58));
   cx.beginPath(); cx.moveTo(0, 0); cx.lineTo(0, -17); cx.stroke();
   cx.beginPath(); cx.arc(0, -19, 2.5, 0, Math.PI * 2); cx.fillStyle = '#e8c39a'; cx.fill();
   cx.restore();
@@ -708,7 +752,7 @@ function render() {
     const stationX = (z.x1 + z.x2) / 2;
     cx.fillStyle = '#c4622d'; cx.fillRect(stationX - 52, z.y - 88, 72, 7);
     cx.fillStyle = '#e8efe9'; cx.fillRect(stationX - 48, z.y - 81, 4, 14); cx.fillRect(stationX + 12, z.y - 81, 4, 14);
-    drawReceiver(stationX + 34, z.y);
+    drawReceiver(stationX + 34, z.y, z.wave > 0);
   }
   for (const d of deliveries) {
     const q = clamp(d.t / d.duration, 0, 1);
@@ -751,7 +795,7 @@ function render() {
   // tren
   const ch = chain(), h = tr[0];
   cx.strokeStyle = '#0e2229'; cx.lineWidth = 4; cx.beginPath();
-  ch.forEach((p, i) => { if (i === 0) cx.moveTo(p.x, p.y); else cx.lineTo(p.x, p.y); });
+  (h.dead ? ch.slice(1) : ch).forEach((p, i) => { if (i === 0) cx.moveTo(p.x, p.y); else cx.lineTo(p.x, p.y); });
   cx.stroke();
   for (const w of tr) {
     if (w.h || !w.alive || w.att) continue;
@@ -813,3 +857,8 @@ P.setHooks({
   requestAnimationFrame(frame);
   P.loadingFinished();
 })();
+
+// Hook de pruebas manuales: solo existe con ?debug en la URL.
+if (new URLSearchParams(location.search).has('debug')) {
+  window.__SC = { get tr() { return tr; }, get lv() { return lv; }, get state() { return state; }, get panel() { return panel; }, get crashInfo() { return crashInfo; }, get inv() { return inv; }, get waiting() { return waiting; }, get deliveries() { return deliveries; }, get lastWhy() { return lastWhy; } };
+}
