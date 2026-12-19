@@ -33,7 +33,7 @@ export function buildLevel(def, idx) {
       x += len;
     }
     else if (k === 's') { seg(len, 0); spikes.push({ x: x0 + len / 2 - 42, w: 84, y, ph: spikes.length * 0.9, per: 2.8 - 0.2 * idx, h: 0, warn: false }); }
-    else if (k === 'z') { seg(len, 0); zones.push({ x1: x0 + 40, x2: x0 + len - 40, y, paid: false }); }
+    else if (k === 'z') { seg(len, 0); zones.push({ x1: x0 + 40, x2: x0 + len - 40, y, paid: false, dropped: false }); }
     else if (k === 'w') { seg(len, 0); walls.push({ x: x0 + len / 2, w: 28, h: 84, y, broken: false }); }
     else if (k === 'e') { seg(len, 0); finishX = x0 + len * 0.6; }
   }
