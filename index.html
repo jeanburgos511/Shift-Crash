@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0e2229">
+<title>Shift &amp; Crash</title>
+<link rel="stylesheet" href="styles.css">
+<script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" hidden>
+  <div class="pill" id="hSector"></div>
+  <div class="bar"><i id="hProg"></i></div>
+  <div class="pill" id="hWag"></div>
+  <div class="pill cr" id="hCr"></div>
+  <button id="bMute" class="ico" aria-label="Sonido">🔊</button>
+  <button id="bPause" class="ico" aria-label="Pausa">II</button>
+</div>
+<div id="hint"></div>
+<div id="touch" hidden>
+  <div class="grp"><button id="tL" aria-label="Izquierda">◀</button><button id="tR" aria-label="Derecha">▶</button></div>
+  <div class="grp"><button id="tC" class="wide">Acoplar</button><button id="tX" aria-label="Reiniciar">↺</button></div>
+</div>
+<div id="ui"></div>
+<div id="wipe"></div>
+<script type="module" src="js/game.js"></script>
+</body>
+</html>
