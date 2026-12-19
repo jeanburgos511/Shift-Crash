@@ -575,7 +575,7 @@ addEventListener('keydown', e => {
       if (target && !busy) target.click();
       return;
     }
-    if (k === 'KeyR' && !e.repeat && (panel === 'clear' || panel === 'fail')) {
+    if (k === 'KeyR' && !e.repeat && (panel === 'clear' || panel === 'fail' || panel === 'pause')) {
       startRun(lvIdx);
       return;
     }
