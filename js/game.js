@@ -168,8 +168,8 @@ function step(dt) {
     const g = groundAt(p.x);
     if (g) {
       const pen = p.y + p.r - g.y;
-      if (pen > -8 && pen < 52) p.gnd = true;
-      if (pen > 0 && pen < 70) {
+      if (pen > -8) p.gnd = true;
+      if (pen > 0) {
         p.y = g.y - p.r;
         const vn = p.vx * g.nx + p.vy * g.ny;
         if (vn < 0) {
